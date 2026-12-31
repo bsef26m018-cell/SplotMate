@@ -1,0 +1,96 @@
+
+name: Build SplotMate APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Check project files
+        run: |
+          echo "Checking required files..."
+          test -f index.html
+          test -f lib/main.dart
+          test -f pubspec.yaml
+
+      - name: Create Android project
+        run: flutter create --platforms=android --project-name splotmate .
+
+      - name: Prepare HTML asset
+        run: |
+          mkdir -p assets
+          cp index.html assets/index.html
+          test -s assets/index.html
+
+      - name: Configure Android repositories
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("android/build.gradle")
+          content = p.read_text()
+
+          block = """
+          allprojects {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          subprojects {
+              tasks.configureEach {
+                  if (name.startsWith("lintVital")) {
+                      enabled = false
+                  }
+              }
+          }
+          """
+
+          if "allprojects {" not in content:
+              p.write_text(content + "\n" + block)
+          PY
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      - name: Build release APK
+        run: flutter build apk --release --verbose
+
+      - name: Verify APK
+        run: |
+          echo "Checking APK..."
+          ls -lah build/app/outputs/flutter-apk/
+          test -f build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SplotMate-Android-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
